@@ -1,0 +1,23 @@
+{
+  "name": "ai-job-portal",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": ["apps/web", "infra"],
+  "overrides": {
+    "aws-cdk-lib": {
+      "minimatch": { "brace-expansion": "^5.0.12" }
+    },
+    "next": { "postcss": "^8.5.28" }
+  },
+  "scripts": {
+    "dev": "npm run dev --workspace @ai-job-portal/web",
+    "build": "npm run build --workspace @ai-job-portal/web",
+    "lint": "npm run lint --workspace @ai-job-portal/web",
+    "typecheck": "npm run typecheck --workspace @ai-job-portal/web",
+    "test": "npm run test --workspace @ai-job-portal/web",
+    "db:push": "npm run db:push --workspace @ai-job-portal/web",
+    "db:seed": "npm run db:seed --workspace @ai-job-portal/web",
+    "cdk": "npm run cdk --workspace @ai-job-portal/infra",
+    "cdk:synth": "npm run synth --workspace @ai-job-portal/infra"
+  }
+}

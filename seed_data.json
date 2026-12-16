@@ -1,0 +1,68 @@
+{
+  "jobs": [
+    {
+      "id": "job-101",
+      "title": "Senior Cloud Infrastructure Engineer",
+      "company": "CloudScale Systems",
+      "location": "Remote, US",
+      "workMode": "remote",
+      "experienceLevel": "Senior",
+      "minExperienceYears": 5,
+      "salaryRange": "$145,000 - $175,000",
+      "requiredSkills": ["AWS", "Python", "Terraform", "DynamoDB", "Step Functions"],
+      "preferredSkills": ["Docker", "Bedrock", "CloudFront"],
+      "educationRequired": "bachelor",
+      "description": "Design and automate enterprise serverless cloud architectures using AWS CDK, Lambda, and Step Functions.",
+      "postedAt": "2026-10-01"
+    },
+    {
+      "id": "job-102",
+      "title": "Full-Stack Serverless Developer",
+      "company": "NextWave AI",
+      "location": "San Francisco, CA",
+      "workMode": "hybrid",
+      "experienceLevel": "Mid",
+      "minExperienceYears": 3,
+      "salaryRange": "$120,000 - $145,000",
+      "requiredSkills": ["Python", "JavaScript", "REST", "AWS", "SQL"],
+      "preferredSkills": ["FastAPI", "React", "GraphQL"],
+      "educationRequired": "bachelor",
+      "description": "Build responsive web applications and integrate AI workflows with Amazon Bedrock.",
+      "postedAt": "2026-10-03"
+    },
+    {
+      "id": "job-103",
+      "title": "Junior AI / ML Software Engineer",
+      "company": "Hirable Labs",
+      "location": "New York, NY",
+      "workMode": "onsite",
+      "experienceLevel": "Junior",
+      "minExperienceYears": 1,
+      "salaryRange": "$95,000 - $115,000",
+      "requiredSkills": ["Python", "Git", "SQL", "HTML"],
+      "preferredSkills": ["AWS", "Bedrock", "TypeScript"],
+      "educationRequired": "bachelor",
+      "description": "Develop and test deterministic candidate-to-job matching algorithms and evaluation pipelines.",
+      "postedAt": "2026-10-05"
+    }
+  ],
+  "testUsers": [
+    {
+      "userId": "user-alex-001",
+      "email": "alex@example.com",
+      "role": "JobSeeker",
+      "name": "Alex Rivera",
+      "headline": "Full-Stack Developer • AWS Enthusiast",
+      "skills": ["Python", "AWS", "DynamoDB", "JavaScript", "SQL", "Git"],
+      "experienceYears": 4,
+      "education": "Bachelor of Science in Computer Science"
+    },
+    {
+      "userId": "user-priya-002",
+      "email": "priya@example.com",
+      "role": "Recruiter",
+      "name": "Priya Sharma",
+      "company": "CloudScale Systems"
+    }
+  ]
+}

@@ -1,0 +1,54 @@
+{
+  "Statement": [
+    {
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:Scan"
+      ],
+      "Resource": [
+        "arn:aws:dynamodb:us-east-1:741796256149:table/ai-job-portal-jobs-production",
+        "arn:aws:dynamodb:us-east-1:741796256149:table/ai-job-portal-applications-production",
+        "arn:aws:dynamodb:us-east-1:741796256149:table/ai-job-portal-analysis-production",
+        "arn:aws:dynamodb:us-east-1:741796256149:table/ai-job-portal-applications-production/index/*"
+      ],
+      "Effect": "Allow",
+      "Sid": "DynamoDBAccess"
+    },
+    {
+      "Action": "dynamodb:Query",
+      "Resource": [
+        "arn:aws:dynamodb:us-east-1:741796256149:table/ai-job-portal-applications-production/index/ApplicantIdIndex",
+        "arn:aws:dynamodb:us-east-1:741796256149:table/ai-job-portal-applications-production/index/JobIdIndex"
+      ],
+      "Effect": "Allow",
+      "Sid": "QueryCandidateApplications"
+    },
+    {
+      "Action": [
+        "s3:PutObject",
+        "s3:GetObject"
+      ],
+      "Resource": "arn:aws:s3:::ai-job-portal-resumes-741796256149-us-east-1-production/*",
+      "Effect": "Allow",
+      "Sid": "S3ResumePresign"
+    },
+    {
+      "Action": [
+        "kms:GenerateDataKey*",
+        "kms:Decrypt"
+      ],
+      "Resource": "arn:aws:kms:us-east-1:741796256149:key/c14b743c-41db-4e0e-ba90-ad2e1c4bad6e",
+      "Effect": "Allow",
+      "Sid": "KMSGenerateDataKey"
+    },
+    {
+      "Action": "states:StartExecution",
+      "Resource": "arn:aws:states:us-east-1:741796256149:stateMachine:ai-job-portal-analysis-production",
+      "Effect": "Allow",
+      "Sid": "StartStepFunctions"
+    }
+  ],
+  "Version": "2012-10-17"
+}

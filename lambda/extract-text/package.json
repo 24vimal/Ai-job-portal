@@ -1,0 +1,13 @@
+﻿{
+  "name": "ai-job-portal-extract-text",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Lambda: extract text from PDF/DOCX resumes stored in S3",
+  "main": "index.mjs",
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.600.0",
+    "@aws-sdk/client-dynamodb": "^3.600.0",
+    "mammoth": "^1.8.0",
+    "pdf-parse": "^1.1.1"
+  }
+}

@@ -1,0 +1,75 @@
+{
+  "widgets": [
+    {
+      "type": "metric",
+      "x": 0,
+      "y": 0,
+      "width": 12,
+      "height": 6,
+      "properties": {
+        "metrics": [
+          [ "AWS/Lambda", "Invocations", "FunctionName", "ai-job-portal-api", { "stat": "Sum" } ],
+          [ "...", "ai-job-portal-extract-text", { "stat": "Sum" } ],
+          [ "...", "ai-job-portal-bedrock-analysis", { "stat": "Sum" } ]
+        ],
+        "view": "timeSeries",
+        "stacked": false,
+        "region": "us-east-1",
+        "title": "Lambda Invocations"
+      }
+    },
+    {
+      "type": "metric",
+      "x": 12,
+      "y": 0,
+      "width": 12,
+      "height": 6,
+      "properties": {
+        "metrics": [
+          [ "AWS/Lambda", "Errors", "FunctionName", "ai-job-portal-api", { "stat": "Sum", "color": "#d62728" } ],
+          [ "...", "ai-job-portal-extract-text", { "stat": "Sum", "color": "#ff7f0e" } ],
+          [ "...", "ai-job-portal-bedrock-analysis", { "stat": "Sum", "color": "#bcbd22" } ]
+        ],
+        "view": "timeSeries",
+        "stacked": false,
+        "region": "us-east-1",
+        "title": "Lambda Errors & Failures"
+      }
+    },
+    {
+      "type": "metric",
+      "x": 0,
+      "y": 6,
+      "width": 12,
+      "height": 6,
+      "properties": {
+        "metrics": [
+          [ "AWS/ApiGateway", "Count", "ApiId", "ai-job-portal-http-api", { "stat": "Sum" } ],
+          [ ".", "4XX", ".", ".", { "stat": "Sum", "color": "#ff7f0e" } ],
+          [ ".", "5XX", ".", ".", { "stat": "Sum", "color": "#d62728" } ]
+        ],
+        "view": "timeSeries",
+        "stacked": false,
+        "region": "us-east-1",
+        "title": "API Gateway Request Volume & Latency/Errors"
+      }
+    },
+    {
+      "type": "metric",
+      "x": 12,
+      "y": 6,
+      "width": 12,
+      "height": 6,
+      "properties": {
+        "metrics": [
+          [ "AWS/SQS", "NumberOfMessagesSent", "QueueName", "ai-job-portal-resume-queue", { "stat": "Sum" } ],
+          [ ".", "ApproximateNumberOfMessagesVisible", ".", ".", { "stat": "Average" } ]
+        ],
+        "view": "timeSeries",
+        "stacked": false,
+        "region": "us-east-1",
+        "title": "SQS Queue Processing Volume"
+      }
+    }
+  ]
+}

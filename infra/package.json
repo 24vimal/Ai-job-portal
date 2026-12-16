@@ -1,0 +1,10 @@
+{
+  "name": "@ai-job-portal/infra",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "cdk": "cdk",
+    "synth": "cdk synth"
+  },
+  "devDependencies": { "@types/node": "^22.15.30", "aws-cdk": "^2.1000.0", "aws-cdk-lib": "^2.200.0", "constructs": "^10.4.2", "source-map-support": "^0.5.21", "ts-node": "^10.9.2", "typescript": "^5.8.3" }
+}

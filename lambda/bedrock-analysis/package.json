@@ -1,0 +1,12 @@
+﻿{
+  "name": "ai-job-portal-bedrock-analysis",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Lambda: call Bedrock for structured resume-to-job analysis",
+  "main": "index.mjs",
+  "dependencies": {
+    "@aws-sdk/client-bedrock-runtime": "^3.600.0",
+    "@aws-sdk/client-dynamodb": "^3.600.0",
+    "@aws-sdk/util-dynamodb": "^3.600.0"
+  }
+}

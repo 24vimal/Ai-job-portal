@@ -1,0 +1,963 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  AI Job Portal — Serverless AWS Infrastructure Template
+  Provisions private S3, Cognito User Pool, DynamoDB Tables, Python Lambda
+  Functions, Step Functions, Amazon Bedrock access, API Gateway, CloudWatch
+  alarms, and an SNS alarm topic. The website can use API Gateway delivery by
+  default or optional CloudFront delivery after the AWS account is verified.
+
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+  com.aws.cloudformation.Context:
+    ref:
+      - at: docs/ARCHITECTURE.md
+        has: Service roles, request flow, and alarm behavior
+        scope: project
+      - at: docs/AWS-MANUAL-HANDOFF.md
+        has: Deployment sequence and post-deployment app configuration
+        scope: deployment
+
+Parameters:
+  Environment:
+    Type: String
+    Default: production
+    AllowedValues: [development, staging, production]
+    Description: Target deployment environment.
+
+  BedrockModelId:
+    Type: String
+    Default: amazon.nova-micro-v1:0
+    Description: Bedrock model or inference profile ID used for candidate-job match analysis.
+
+  BedrockFoundationModelId:
+    Type: String
+    Default: amazon.nova-micro-v1:0
+    Description: Underlying foundation model ID used to scope Bedrock IAM permissions.
+
+  EnableCloudFront:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Use CloudFront for frontend delivery; AWS account verification may be required.
+
+  EnableWaf:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Enable the optional CloudFront WAF web ACL (additional monthly cost; deploy the stack in us-east-1).
+
+Conditions:
+  CreateCloudFront: !Equals [!Ref EnableCloudFront, 'true']
+  CreateApiHostedWebsite: !Not [!Condition CreateCloudFront]
+  CreateWebAcl: !And [!Condition CreateCloudFront, !Equals [!Ref EnableWaf, 'true']]
+
+Resources:
+  # ══════════════════════════════════════════════════════════════════
+  # 1. KMS Key for Encryption at Rest
+  # ══════════════════════════════════════════════════════════════════
+  ResumeEncryptionKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: Customer Managed Key for AI Job Portal private resume and data encryption
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: '2012-10-17'
+        Id: key-default-1
+        Statement:
+          - Sid: Enable Root Account Permissions
+            Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:aws:iam::${AWS::AccountId}:root'
+            Action: 'kms:*'
+            Resource: '*'
+
+  ResumeKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub 'alias/ai-job-portal-${Environment}-key'
+      TargetKeyId: !Ref ResumeEncryptionKey
+
+  # ══════════════════════════════════════════════════════════════════
+  # 2. Private S3 Resume Storage
+  # ══════════════════════════════════════════════════════════════════
+  PrivateResumeBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub 'ai-job-portal-resumes-${AWS::AccountId}-${AWS::Region}-${Environment}'
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: 'aws:kms'
+              KMSMasterKeyID: !Ref ResumeEncryptionKey
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: AbortIncompleteMultipartUploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins:
+              - !If
+                - CreateCloudFront
+                - !Sub 'https://${WebsiteDistribution.DomainName}'
+                - !GetAtt ApiGateway.ApiEndpoint
+            AllowedMethods: [PUT]
+            AllowedHeaders: [Content-Type, 'x-amz-*']
+            ExposedHeaders: [ETag]
+            MaxAge: 300
+
+  PrivateResumeBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref PrivateResumeBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: EnforceTlsOnly
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !Sub '${PrivateResumeBucket.Arn}'
+              - !Sub '${PrivateResumeBucket.Arn}/*'
+            Condition:
+              Bool:
+                'aws:SecureTransport': 'false'
+
+  # ══════════════════════════════════════════════════════════════════
+  # 3. Static Web Hosting (S3 + CloudFront OAC)
+  # ══════════════════════════════════════════════════════════════════
+  WebsiteStaticBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub 'ai-job-portal-web-${AWS::AccountId}-${AWS::Region}-${Environment}'
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  CloudFrontOAC:
+    Type: AWS::CloudFront::OriginAccessControl
+    Condition: CreateCloudFront
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub 'ai-job-portal-oac-${Environment}'
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  WebsiteDistribution:
+    Type: AWS::CloudFront::Distribution
+    Condition: CreateCloudFront
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub 'AI Job Portal Frontend (${Environment})'
+        DefaultRootObject: index.html
+        WebACLId: !If [CreateWebAcl, !GetAtt WebAcl.Arn, !Ref AWS::NoValue]
+        HttpVersion: http2and3
+        PriceClass: PriceClass_100
+        Origins:
+          - Id: S3WebsiteOrigin
+            DomainName: !GetAtt WebsiteStaticBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt CloudFrontOAC.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ''
+        DefaultCacheBehavior:
+          TargetOriginId: S3WebsiteOrigin
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS]
+          CachedMethods: [GET, HEAD, OPTIONS]
+          Compress: true
+          ForwardedValues:
+            QueryString: false
+            Cookies:
+              Forward: none
+
+  WebsiteBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Condition: CreateCloudFront
+    Properties:
+      Bucket: !Ref WebsiteStaticBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCloudFrontServicePrincipalReadOnly
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: 's3:GetObject'
+            Resource: !Sub '${WebsiteStaticBucket.Arn}/*'
+            Condition:
+              StringEquals:
+                'AWS:SourceArn': !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${WebsiteDistribution}'
+
+  # ══════════════════════════════════════════════════════════════════
+  # 4. Amazon Cognito User Pool & Authentication
+  # ══════════════════════════════════════════════════════════════════
+  AiJobPortalUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub 'ai-job-portal-users-${Environment}'
+      AutoVerifiedAttributes: [email]
+      UsernameAttributes: [email]
+      Schema:
+        - Name: email
+          AttributeDataType: String
+          Required: true
+          Mutable: false
+        - Name: requested_role
+          AttributeDataType: String
+          Required: false
+          Mutable: false
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 10
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+
+  AiJobPortalUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub 'ai-job-portal-web-client-${Environment}'
+      UserPoolId: !Ref AiJobPortalUserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      PreventUserExistenceErrors: ENABLED
+      SupportedIdentityProviders: [COGNITO]
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, email, profile]
+      CallbackURLs:
+        - !If
+          - CreateCloudFront
+          - !Sub 'https://${WebsiteDistribution.DomainName}/'
+          - !Sub '${ApiGateway.ApiEndpoint}/'
+      LogoutURLs:
+        - !If
+          - CreateCloudFront
+          - !Sub 'https://${WebsiteDistribution.DomainName}/'
+          - !Sub '${ApiGateway.ApiEndpoint}/'
+
+  AiJobPortalUserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      Domain: !Sub 'ai-job-portal-${AWS::AccountId}-${Environment}-${AWS::Region}'
+      UserPoolId: !Ref AiJobPortalUserPool
+
+  JobSeekerGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: JobSeeker
+      UserPoolId: !Ref AiJobPortalUserPool
+      Description: Job Seeker platform role
+
+  RecruiterGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: Recruiter
+      UserPoolId: !Ref AiJobPortalUserPool
+      Description: Hiring Manager / Recruiter platform role
+
+  # ══════════════════════════════════════════════════════════════════
+  # 5. Amazon DynamoDB Tables
+  # ══════════════════════════════════════════════════════════════════
+  JobsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'ai-job-portal-jobs-${Environment}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      SSESpecification:
+        SSEEnabled: true
+
+  ApplicationsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'ai-job-portal-applications-${Environment}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: applicationId
+          AttributeType: S
+        - AttributeName: jobId
+          AttributeType: S
+        - AttributeName: applicantId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: applicationId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: JobIdIndex
+          KeySchema:
+            - AttributeName: jobId
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+        - IndexName: ApplicantIdIndex
+          KeySchema:
+            - AttributeName: applicantId
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+      SSESpecification:
+        SSEEnabled: true
+
+  AnalysisTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'ai-job-portal-analysis-${Environment}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: analysisId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: analysisId
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttlEpoch
+        Enabled: true
+      SSESpecification:
+        SSEEnabled: true
+
+  # ══════════════════════════════════════════════════════════════════
+  # 6. IAM Roles for Serverless Compute
+  # ══════════════════════════════════════════════════════════════════
+  LambdaApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub 'ai-job-portal-api-role-${Environment}'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: 'sts:AssumeRole'
+      ManagedPolicyArns:
+        - 'arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole'
+      Policies:
+        - PolicyName: ApiDataAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: DynamoDBAccess
+                Effect: Allow
+                Action:
+                  - 'dynamodb:GetItem'
+                  - 'dynamodb:PutItem'
+                  - 'dynamodb:UpdateItem'
+                  - 'dynamodb:Scan'
+                Resource:
+                  - !GetAtt JobsTable.Arn
+                  - !GetAtt ApplicationsTable.Arn
+                  - !GetAtt AnalysisTable.Arn
+                  - !Sub '${ApplicationsTable.Arn}/index/*'
+              - Sid: QueryCandidateApplications
+                Effect: Allow
+                Action: 'dynamodb:Query'
+                Resource:
+                  - !Sub '${ApplicationsTable.Arn}/index/ApplicantIdIndex'
+                  - !Sub '${ApplicationsTable.Arn}/index/JobIdIndex'
+              - Sid: S3ResumePresign
+                Effect: Allow
+                Action:
+                  - 's3:PutObject'
+                  - 's3:GetObject'
+                Resource: !Sub '${PrivateResumeBucket.Arn}/*'
+              - Sid: KMSResumeObjectAccess
+                Effect: Allow
+                Action:
+                  - 'kms:GenerateDataKey*'
+                  - 'kms:Decrypt'
+                Resource: !GetAtt ResumeEncryptionKey.Arn
+              - Sid: StartStepFunctions
+                Effect: Allow
+                Action: 'states:StartExecution'
+                Resource: !Sub 'arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:ai-job-portal-analysis-${Environment}'
+
+  WorkerLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub 'ai-job-portal-worker-role-${Environment}'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: 'sts:AssumeRole'
+      ManagedPolicyArns:
+        - 'arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole'
+      Policies:
+        - PolicyName: WorkerPermissions
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: S3ReadResumes
+                Effect: Allow
+                Action: 's3:GetObject'
+                Resource: !Sub '${PrivateResumeBucket.Arn}/*'
+              - Sid: KMSDecrypt
+                Effect: Allow
+                Action: 'kms:Decrypt'
+                Resource: !GetAtt ResumeEncryptionKey.Arn
+              - Sid: DynamoDBWriteAnalysis
+                Effect: Allow
+                Action:
+                  - 'dynamodb:PutItem'
+                  - 'dynamodb:UpdateItem'
+                Resource: !GetAtt AnalysisTable.Arn
+              - Sid: BedrockInvoke
+                Effect: Allow
+                Action: 'bedrock:InvokeModel'
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:inference-profile/${BedrockModelId}'
+                  - !Sub 'arn:${AWS::Partition}:bedrock:*::foundation-model/${BedrockFoundationModelId}'
+                  - !Sub 'arn:${AWS::Partition}:bedrock:::foundation-model/${BedrockFoundationModelId}'
+
+  StepFunctionsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub 'ai-job-portal-sfn-role-${Environment}'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: states.amazonaws.com
+            Action: 'sts:AssumeRole'
+      Policies:
+        - PolicyName: InvokeWorkerLambdas
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: 'lambda:InvokeFunction'
+                Resource:
+                  - !GetAtt ExtractTextLambda.Arn
+                  - !GetAtt BedrockAnalysisLambda.Arn
+        - PolicyName: MarkAnalysisFailed
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: 'dynamodb:UpdateItem'
+                Resource: !GetAtt AnalysisTable.Arn
+
+  # ══════════════════════════════════════════════════════════════════
+  # 7. AWS Lambda Functions (Python 3.12 Runtime)
+  # ══════════════════════════════════════════════════════════════════
+  ApiLambdaFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub 'ai-job-portal-api-${Environment}'
+      Runtime: python3.12
+      Handler: api_handler.handler
+      Role: !GetAtt LambdaApiRole.Arn
+      Timeout: 15
+      MemorySize: 256
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          JOBS_TABLE: !Ref JobsTable
+          APPLICATIONS_TABLE: !Ref ApplicationsTable
+          ANALYSIS_TABLE: !Ref AnalysisTable
+          RESUME_BUCKET_NAME: !Ref PrivateResumeBucket
+          STATE_MACHINE_ARN: !Ref ResumeAnalysisStateMachine
+      Code:
+        ZipFile: |
+          def handler(event, context):
+              import json
+              return {
+                  "statusCode": 200,
+                  "headers": {"Content-Type": "application/json", "Access-Control-Allow-Origin": "*"},
+                  "body": json.dumps({"status": "ok", "message": "Deploy code package via lambda_functions/api_handler.py"})
+              }
+
+  ExtractTextLambda:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub 'ai-job-portal-extract-text-${Environment}'
+      Runtime: python3.12
+      Handler: worker_extract_text.handler
+      Role: !GetAtt WorkerLambdaRole.Arn
+      Timeout: 60
+      MemorySize: 512
+      Environment:
+        Variables:
+          ANALYSIS_TABLE: !Ref AnalysisTable
+      Code:
+        ZipFile: |
+          def handler(event, context):
+              return {"status": "EXTRACTED", "resumeFeatures": {"skills": ["Python", "AWS"]}}
+
+  BedrockAnalysisLambda:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub 'ai-job-portal-bedrock-analysis-${Environment}'
+      Runtime: python3.12
+      Handler: worker_bedrock_analysis.handler
+      Role: !GetAtt WorkerLambdaRole.Arn
+      Timeout: 90
+      MemorySize: 512
+      Environment:
+        Variables:
+          ANALYSIS_TABLE: !Ref AnalysisTable
+          BEDROCK_AI_ENABLED: 'true'
+          BEDROCK_MODEL_ID: !Ref BedrockModelId
+      Code:
+        ZipFile: |
+          def handler(event, context):
+              return {"statusCode": 200, "status": "COMPLETE"}
+
+  WebsiteStaticLambdaRole:
+    Type: AWS::IAM::Role
+    Condition: CreateApiHostedWebsite
+    Properties:
+      RoleName: !Sub 'ai-job-portal-site-role-${Environment}'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: 'sts:AssumeRole'
+      ManagedPolicyArns:
+        - 'arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole'
+      Policies:
+        - PolicyName: ReadWebsiteAssets
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: 's3:GetObject'
+                Resource: !Sub '${WebsiteStaticBucket.Arn}/*'
+
+  WebsiteStaticLambda:
+    Type: AWS::Lambda::Function
+    Condition: CreateApiHostedWebsite
+    Properties:
+      FunctionName: !Sub 'ai-job-portal-website-${Environment}'
+      Runtime: python3.12
+      Handler: website_handler.handler
+      Role: !GetAtt WebsiteStaticLambdaRole.Arn
+      Timeout: 10
+      MemorySize: 128
+      Environment:
+        Variables:
+          WEBSITE_BUCKET_NAME: !Ref WebsiteStaticBucket
+      Code:
+        ZipFile: |
+          def handler(event, context):
+              return {"statusCode": 503, "body": "Upload the website_handler package to enable the frontend."}
+
+  # ══════════════════════════════════════════════════════════════════
+  # 8. AWS Step Functions State Machine
+  # ══════════════════════════════════════════════════════════════════
+  ResumeAnalysisStateMachine:
+    Type: AWS::StepFunctions::StateMachine
+    Properties:
+      StateMachineName: !Sub 'ai-job-portal-analysis-${Environment}'
+      RoleArn: !GetAtt StepFunctionsRole.Arn
+      DefinitionString: !Sub |
+        {
+          "Comment": "Asynchronous Resume Analysis Workflow",
+          "StartAt": "ExtractResumeText",
+          "States": {
+            "ExtractResumeText": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${ExtractTextLambda.Arn}",
+                "Payload.$": "$"
+              },
+              "ResultSelector": {
+                "analysisId.$": "$.Payload.analysisId",
+                "userId.$": "$.Payload.userId",
+                "jobId.$": "$.Payload.jobId",
+                "applicationId.$": "$.Payload.applicationId",
+                "resumeFeatures.$": "$.Payload.resumeFeatures",
+                "jobData.$": "$.Payload.jobData"
+              },
+              "Next": "BedrockAnalysis",
+              "Catch": [{
+                "ErrorEquals": ["States.ALL"],
+                "ResultPath": "$.workflowError",
+                "Next": "AnalysisFailed"
+              }]
+            },
+            "BedrockAnalysis": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${BedrockAnalysisLambda.Arn}",
+                "Payload.$": "$"
+              },
+              "End": true,
+              "Catch": [{
+                "ErrorEquals": ["States.ALL"],
+                "ResultPath": "$.workflowError",
+                "Next": "AnalysisFailed"
+              }]
+            },
+            "AnalysisFailed": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::dynamodb:updateItem",
+              "Parameters": {
+                "TableName": "${AnalysisTable}",
+                "Key": {
+                  "analysisId": {"S.$": "$.analysisId"}
+                },
+                "UpdateExpression": "SET #status = :status",
+                "ExpressionAttributeNames": {"#status": "status"},
+                "ExpressionAttributeValues": {":status": {"S": "FAILED"}}
+              },
+              "ResultPath": "$.failureStatusUpdate",
+              "Next": "AnalysisFailure"
+            },
+            "AnalysisFailure": {
+              "Type": "Fail",
+              "Cause": "Resume processing or Bedrock invocation failed."
+            }
+          }
+        }
+
+  # ══════════════════════════════════════════════════════════════════
+  # 9. Amazon API Gateway HTTP API
+  # ══════════════════════════════════════════════════════════════════
+  ApiGateway:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub 'ai-job-portal-api-${Environment}'
+      ProtocolType: HTTP
+      CorsConfiguration:
+        AllowOrigins:
+          - !If
+            - CreateCloudFront
+            - !Sub 'https://${WebsiteDistribution.DomainName}'
+            - '*'
+        AllowMethods: [GET, POST, PUT, DELETE, OPTIONS]
+        AllowHeaders: [Content-Type, Authorization, X-Requested-With]
+
+  ApiIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref ApiGateway
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt ApiLambdaFunction.Arn
+      PayloadFormatVersion: '2.0'
+
+  WebsiteStaticIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Condition: CreateApiHostedWebsite
+    Properties:
+      ApiId: !Ref ApiGateway
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt WebsiteStaticLambda.Arn
+      PayloadFormatVersion: '2.0'
+
+  ApiJwtAuthorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId: !Ref ApiGateway
+      AuthorizerType: JWT
+      Name: CognitoJwtAuthorizer
+      IdentitySource: ['$request.header.Authorization']
+      JwtConfiguration:
+        Audience: [!Ref AiJobPortalUserPoolClient]
+        Issuer: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${AiJobPortalUserPool}'
+
+  ApiHealthRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref ApiGateway
+      RouteKey: 'GET /api/health'
+      AuthorizationType: NONE
+      Target: !Sub 'integrations/${ApiIntegration}'
+
+  ApiListJobsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref ApiGateway
+      RouteKey: 'GET /api/jobs'
+      AuthorizationType: NONE
+      Target: !Sub 'integrations/${ApiIntegration}'
+
+  ApiCreateJobRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref ApiGateway
+      RouteKey: 'POST /api/jobs'
+      AuthorizationType: JWT
+      AuthorizerId: !Ref ApiJwtAuthorizer
+      Target: !Sub 'integrations/${ApiIntegration}'
+
+  ApiPresignResumeRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref ApiGateway
+      RouteKey: 'POST /api/resumes/presign'
+      AuthorizationType: JWT
+      AuthorizerId: !Ref ApiJwtAuthorizer
+      Target: !Sub 'integrations/${ApiIntegration}'
+
+  ApiCreateApplicationRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref ApiGateway
+      RouteKey: 'POST /api/applications'
+      AuthorizationType: JWT
+      AuthorizerId: !Ref ApiJwtAuthorizer
+      Target: !Sub 'integrations/${ApiIntegration}'
+
+  ApiListApplicationsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref ApiGateway
+      RouteKey: 'GET /api/applications'
+      AuthorizationType: JWT
+      AuthorizerId: !Ref ApiJwtAuthorizer
+      Target: !Sub 'integrations/${ApiIntegration}'
+
+  # Recruiter routes still require a valid JWT; the API Lambda enforces the Recruiter group and job ownership.
+  ApiListRecruiterApplicationsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref ApiGateway
+      RouteKey: 'GET /api/recruiter/applications'
+      AuthorizationType: JWT
+      AuthorizerId: !Ref ApiJwtAuthorizer
+      Target: !Sub 'integrations/${ApiIntegration}'
+
+  ApiRecruiterResumeRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref ApiGateway
+      RouteKey: 'GET /api/recruiter/applications/{applicationId}/resume'
+      AuthorizationType: JWT
+      AuthorizerId: !Ref ApiJwtAuthorizer
+      Target: !Sub 'integrations/${ApiIntegration}'
+
+  ApiStartAnalysisRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref ApiGateway
+      RouteKey: 'POST /api/analysis'
+      AuthorizationType: JWT
+      AuthorizerId: !Ref ApiJwtAuthorizer
+      Target: !Sub 'integrations/${ApiIntegration}'
+
+  ApiGetAnalysisRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref ApiGateway
+      RouteKey: 'GET /api/analysis/{analysisId}'
+      AuthorizationType: JWT
+      AuthorizerId: !Ref ApiJwtAuthorizer
+      Target: !Sub 'integrations/${ApiIntegration}'
+
+  WebsiteIndexRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Condition: CreateApiHostedWebsite
+    Properties:
+      ApiId: !Ref ApiGateway
+      RouteKey: 'GET /'
+      AuthorizationType: NONE
+      Target: !Sub 'integrations/${WebsiteStaticIntegration}'
+
+  WebsiteAssetRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Condition: CreateApiHostedWebsite
+    Properties:
+      ApiId: !Ref ApiGateway
+      RouteKey: 'GET /{asset+}'
+      AuthorizationType: NONE
+      Target: !Sub 'integrations/${WebsiteStaticIntegration}'
+
+  ApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref ApiGateway
+      StageName: '$default'
+      AutoDeploy: true
+
+  LambdaApiGatewayPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApiLambdaFunction
+      Action: 'lambda:InvokeFunction'
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiGateway}/*/*'
+
+  WebsiteStaticLambdaPermission:
+    Type: AWS::Lambda::Permission
+    Condition: CreateApiHostedWebsite
+    Properties:
+      FunctionName: !GetAtt WebsiteStaticLambda.Arn
+      Action: 'lambda:InvokeFunction'
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiGateway}/*/GET*'
+
+  # ══════════════════════════════════════════════════════════════════
+  # 10. Amazon SNS Topic for CloudWatch Alarm Actions
+  # ══════════════════════════════════════════════════════════════════
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub 'ai-job-portal-alerts-${Environment}'
+      DisplayName: AI Job Portal Critical Alarms
+    # No subscription is configured for this deployment; alarms remain visible in CloudWatch.
+
+  # ══════════════════════════════════════════════════════════════════
+  # 11. Amazon CloudWatch Alarms
+  # ══════════════════════════════════════════════════════════════════
+  ApiGateway5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub 'ai-job-portal-api-5xx-${Environment}'
+      AlarmDescription: Triggers when API Gateway 5xx server errors exceed threshold
+      Namespace: AWS/ApiGateway
+      MetricName: 5XXError
+      Dimensions:
+        - Name: ApiId
+          Value: !Ref ApiGateway
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      AlarmActions:
+        - !Ref AlertTopic
+
+  LambdaErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub 'ai-job-portal-lambda-errors-${Environment}'
+      AlarmDescription: Triggers when API Lambda error rate spikes
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ApiLambdaFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      AlarmActions:
+        - !Ref AlertTopic
+
+  StepFunctionsFailuresAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub 'ai-job-portal-sfn-failures-${Environment}'
+      AlarmDescription: Triggers when resume analysis workflow executions fail
+      Namespace: AWS/States
+      MetricName: ExecutionsFailed
+      Dimensions:
+        - Name: StateMachineArn
+          Value: !Ref ResumeAnalysisStateMachine
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      AlarmActions:
+        - !Ref AlertTopic
+
+  # ══════════════════════════════════════════════════════════════════
+  # 12. AWS WAF Web ACL
+  # ══════════════════════════════════════════════════════════════════
+  WebAcl:
+    Type: AWS::WAFv2::WebACL
+    Condition: CreateWebAcl
+    Properties:
+      Name: !Sub 'ai-job-portal-waf-${Environment}'
+      Scope: CLOUDFRONT
+      DefaultAction:
+        Allow: {}
+      VisibilityConfig:
+        SampledRequestsEnabled: true
+        CloudWatchMetricsEnabled: true
+        MetricName: AiJobPortalWafMetric
+      Rules:
+        - Name: AWS-AWSManagedRulesCommonRuleSet
+          Priority: 1
+          OverrideAction:
+            None: {}
+          Statement:
+            ManagedRuleGroupStatement:
+              VendorName: AWS
+              Name: AWSManagedRulesCommonRuleSet
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: WafCommonRuleSetMetric
+
+Outputs:
+  WebsiteURL:
+    Description: HTTPS URL for the frontend, delivered by CloudFront or API Gateway
+    Value: !If
+      - CreateCloudFront
+      - !Sub 'https://${WebsiteDistribution.DomainName}'
+      - !GetAtt ApiGateway.ApiEndpoint
+
+  WebsiteCloudFrontURL:
+    Description: CloudFront distribution endpoint for static website frontend
+    Condition: CreateCloudFront
+    Value: !Sub 'https://${WebsiteDistribution.DomainName}'
+
+  ApiGatewayEndpoint:
+    Description: HTTP API Gateway endpoint URL
+    Value: !GetAtt ApiGateway.ApiEndpoint
+
+  WebsiteBucketName:
+    Description: Private S3 bucket that stores frontend assets
+    Value: !Ref WebsiteStaticBucket
+
+  JobsTableName:
+    Description: DynamoDB table for job postings
+    Value: !Ref JobsTable
+
+  CognitoUserPoolId:
+    Description: Amazon Cognito User Pool ID
+    Value: !Ref AiJobPortalUserPool
+
+  CognitoClientId:
+    Description: Amazon Cognito App Client ID
+    Value: !Ref AiJobPortalUserPoolClient
+
+  CognitoHostedUIDomain:
+    Description: Amazon Cognito Hosted UI domain base URL
+    Value: !Sub 'https://${AiJobPortalUserPoolDomain}.auth.${AWS::Region}.amazoncognito.com'
+
+  PrivateResumeBucketName:
+    Description: Private S3 Bucket for KMS encrypted candidate resumes
+    Value: !Ref PrivateResumeBucket
+
+  StateMachineArn:
+    Description: AWS Step Functions Analysis Workflow State Machine ARN
+    Value: !Ref ResumeAnalysisStateMachine

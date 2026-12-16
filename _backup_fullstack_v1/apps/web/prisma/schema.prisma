@@ -1,0 +1,174 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id              String         @id @default(cuid())
+  email           String         @unique
+  passwordHash    String
+  name            String
+  role            String         @default("JOB_SEEKER") // JOB_SEEKER, RECRUITER, ADMIN
+  phone           String?
+  location        String?
+  headline        String?
+  summary         String?
+  skills          String?        // JSON array of strings
+  education       String?        // JSON array of education objects
+  experience      String?        // JSON array of experience objects
+  projects        String?        // JSON array of project objects
+  certifications  String?        // JSON array of certifications
+  linkedinUrl     String?
+  githubUrl       String?
+  portfolioUrl    String?
+  status          String         @default("ACTIVE") // ACTIVE, SUSPENDED
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  company         Company?
+  jobs            Job[]          @relation("RecruiterJobs")
+  applications    Application[]  @relation("ApplicantApplications")
+  statusChanges   ApplicationStatusHistory[]
+  resumes         Resume[]
+  savedJobs       SavedJob[]
+  notifications   Notification[]
+  auditLogs       AuditLog[]
+}
+
+model Company {
+  id          String   @id @default(cuid())
+  name        String
+  logoUrl     String?
+  website     String?
+  industry    String?
+  size        String?
+  location    String?
+  description String?
+  verified    Boolean  @default(false)
+  recruiterId String   @unique
+  recruiter   User     @relation(fields: [recruiterId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  jobs        Job[]
+}
+
+model Job {
+  id              String        @id @default(cuid())
+  title           String
+  description     String
+  companyId       String
+  company         Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  recruiterId     String
+  recruiter       User          @relation("RecruiterJobs", fields: [recruiterId], references: [id], onDelete: Cascade)
+  location        String
+  workMode        String        @default("REMOTE") // REMOTE, HYBRID, ONSITE
+  employmentType  String        @default("FULL_TIME") // FULL_TIME, PART_TIME, CONTRACT, INTERNSHIP
+  salaryMin       Int?
+  salaryMax       Int?
+  currency        String        @default("USD")
+  experienceYears Int           @default(0)
+  requiredSkills  String        @default("[]") // JSON array
+  preferredSkills String        @default("[]") // JSON array
+  educationLevel  String?
+  deadline        DateTime?
+  status          String        @default("PUBLISHED") // DRAFT, PUBLISHED, PAUSED, CLOSED, ARCHIVED
+  viewsCount      Int           @default(0)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  applications    Application[]
+  savedByUsers    SavedJob[]
+}
+
+model Application {
+  id              String                     @id @default(cuid())
+  jobId           String
+  job             Job                        @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  applicantId     String
+  applicant       User                       @relation("ApplicantApplications", fields: [applicantId], references: [id], onDelete: Cascade)
+  resumeId        String?
+  resumeS3Key     String?                    // S3 object key when AWS storage is active (null = local storage)
+  resumeS3Bucket  String?                    // S3 bucket name (null = local storage)
+  coverLetter     String?
+  status          String                     @default("APPLIED") // APPLIED, UNDER_REVIEW, SHORTLISTED, INTERVIEW, SELECTED, REJECTED
+  aiMatchScore    Int?
+  matchBreakdown  String?                    // JSON — deterministic 5-factor score breakdown
+  // AWS Bedrock analysis: stored in DynamoDB, referenced by this ID
+  // Status: NOT_STARTED | QUEUED | EXTRACTING | PROCESSING | COMPLETE | FAILED | NOT_CONFIGURED
+  analysisId      String?                    // DynamoDB analysis record ID (null until analysis is started)
+  analysisStatus  String?                    @default("NOT_STARTED")
+  notes           String?
+  createdAt       DateTime                   @default(now())
+  updatedAt       DateTime                   @updatedAt
+  history         ApplicationStatusHistory[]
+
+  @@unique([jobId, applicantId])
+}
+
+model ApplicationStatusHistory {
+  id            String      @id @default(cuid())
+  applicationId String
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  status        String
+  notes         String?
+  changedById   String
+  changedBy     User        @relation(fields: [changedById], references: [id], onDelete: Cascade)
+  createdAt     DateTime    @default(now())
+}
+
+model Resume {
+  id                     String   @id @default(cuid())
+  userId                 String
+  user                   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fileName               String
+  originalName           String
+  mimeType               String
+  fileSize               Int
+  filePath               String
+  parsedSkills           String?  // JSON array
+  parsedExperienceYears  Int?
+  parsedEducation        String?  // JSON
+  parsedText             String?
+  parsingStatus          String   @default("PARSED") // PENDING, PARSED, FAILED
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+}
+
+model SavedJob {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jobId     String
+  job       Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, jobId])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  message   String
+  link      String?
+  read      Boolean  @default(false)
+  type      String   @default("INFO") // INFO, APPLICATION_UPDATE, JOB_ALERT, SYSTEM
+  createdAt DateTime @default(now())
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action     String
+  entityType String
+  entityId   String?
+  details    String?  // JSON string
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+}

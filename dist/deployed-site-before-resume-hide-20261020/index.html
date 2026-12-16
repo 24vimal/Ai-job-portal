@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI Job Portal — Serverless AWS Platform</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="ambient-glow"></div>
+
+  <!-- Header -->
+  <header class="navbar">
+    <div class="nav-brand">
+      <div class="brand-icon">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path>
+          <rect x="2" y="6" width="20" height="14" rx="2"></rect>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-title">AI Job Portal</div>
+        <div class="brand-subtitle">AWS Serverless Architecture</div>
+      </div>
+    </div>
+
+    <div class="nav-auth">
+      <span class="role-badge" id="userRoleBadge">Not signed in</span>
+      <button class="btn-secondary" id="btnLogin" type="button" hidden>Sign in</button>
+      <button class="btn-secondary" id="btnLogout" type="button" hidden>Sign out</button>
+      <button class="btn-secondary" id="btnToggleRole" type="button" hidden>Switch local role</button>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="container">
+    <div id="authBanner" class="banner" role="status" aria-live="polite"></div>
+
+    <!-- Hero Banner -->
+    <div class="hero-banner">
+      <div class="hero-text">
+        <h1>Cloud-Native Recruitment & Explainable AI Matching</h1>
+        <p>Built with AWS Lambda, Amazon DynamoDB, S3 KMS Encryption, and Amazon Bedrock.</p>
+      </div>
+      <div class="hero-tags">
+        <span class="tag">⚡ AWS Lambda (Python)</span>
+        <span class="tag">📦 DynamoDB NoSQL</span>
+        <span class="tag">🔒 S3 Presigned KMS</span>
+        <span class="tag">🧠 Amazon Bedrock</span>
+      </div>
+    </div>
+
+    <!-- View Tabs -->
+    <div class="view-tabs">
+      <button class="view-tab" id="tabApplications" hidden>My Applications</button>
+      <button class="view-tab active" id="tabJobs">Browse Positions</button>
+      <button class="view-tab" id="tabUpload">Upload Resume</button>
+      <button class="view-tab" id="tabRecruiter" hidden>Recruiter Console</button>
+    </div>
+
+    <!-- Candidate Dashboard -->
+    <section id="candidateDashboardSection" style="display: none;">
+      <div class="dashboard-heading">
+        <div>
+          <h2 id="candidateGreeting">Candidate overview</h2>
+          <p id="candidateSubtitle">Track your applications and follow their progress.</p>
+        </div>
+        <button class="btn-secondary" id="btnRefreshApplications" type="button">Refresh</button>
+      </div>
+      <div class="stats-grid" aria-label="Application summary">
+        <article class="stat-card"><span class="stat-label">Jobs applied</span><strong class="stat-value" id="statTotalApplications">0</strong></article>
+        <article class="stat-card"><span class="stat-label">Awaiting response</span><strong class="stat-value" id="statAwaitingResponse">0</strong></article>
+        <article class="stat-card"><span class="stat-label">Interviews</span><strong class="stat-value" id="statInterviews">0</strong></article>
+        <article class="stat-card"><span class="stat-label">Offers</span><strong class="stat-value" id="statOffers">0</strong></article>
+        <article class="stat-card"><span class="stat-label">Rejected</span><strong class="stat-value" id="statRejected">0</strong></article>
+      </div>
+      <div class="card">
+        <div class="card-title"><span>Recent applications</span><span class="dashboard-hint">Your application history</span></div>
+        <div id="applicationsList" class="applications-list" aria-live="polite">Sign in to view your applications.</div>
+      </div>
+    </section>
+
+    <!-- Seeker / Candidate Main View -->
+    <div class="grid-main" id="seekerSection">
+      <!-- Left: Job Listings -->
+      <div>
+        <div class="card">
+          <div class="card-title">
+            <span>Available Cloud & Engineering Roles</span>
+            <span style="font-size: 12px; color: var(--text-dim);">Live from DynamoDB</span>
+          </div>
+          <div class="jobs-list" id="jobsList">
+            <!-- Rendered dynamically -->
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Selected Job & Match Engine -->
+      <div>
+        <!-- Selected Job Card -->
+        <div class="card">
+          <div class="card-title" id="selectedJobTitle">Select a Position</div>
+          <div id="selectedJobDetails">
+            <p style="color: var(--text-dim); font-size: 13px;">Click on any job from the left panel to inspect requirements and calculate your AI match score.</p>
+          </div>
+          <div style="display: flex; gap: 10px; margin-top: 18px;">
+            <button class="btn-primary" id="btnAnalyzeMatch" disabled>
+              ⚡ Run AI Match Analysis
+            </button>
+            <button class="btn-secondary" id="btnApplyJob" disabled style="width: auto;">
+              Apply Now
+            </button>
+          </div>
+        </div>
+
+        <!-- Match Result Card (Shown after analysis) -->
+        <div class="card" id="matchResultCard" style="display: none;">
+          <div class="card-title">
+            <span>AI Match Breakdown</span>
+            <span style="font-size: 11px; color: var(--accent-green); font-weight: 700;">Deterministic + Bedrock</span>
+          </div>
+
+          <div class="score-badge" id="matchScore">--%</div>
+          <div class="score-bar-container">
+            <div class="score-bar-fill" id="matchScoreBar" style="width: 0%;"></div>
+          </div>
+
+          <div class="feedback-section">
+            <div class="feedback-title">Matching Skills:</div>
+            <div class="skill-chips" id="matchedSkills" style="margin-bottom: 12px;"></div>
+
+            <div class="feedback-title">Skill Gaps / Missing:</div>
+            <div class="skill-chips" id="missingSkills" style="margin-bottom: 14px;"></div>
+
+            <div class="feedback-title">Explainable Recommendations:</div>
+            <div id="recommendations"></div>
+          </div>
+        </div>
+
+        <!-- Resume Upload Card -->
+        <div class="card">
+          <div class="card-title">
+            <span>Private Resume Upload</span>
+            <span style="font-size: 11px; color: var(--accent-cyan);">S3 KMS Encrypted</span>
+          </div>
+          <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 14px;">
+            Upload your resume directly to the private S3 bucket via short-lived presigned PUT URL.
+          </p>
+
+          <div class="form-group">
+            <input type="file" id="resumeFile" class="form-control" accept=".pdf,.docx,.txt">
+          </div>
+
+          <button class="btn-secondary" id="btnUploadResume" style="width: 100%;">
+            Upload via S3 Presigned URL
+          </button>
+
+          <div id="uploadStatusBanner" class="banner"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Recruiter Section -->
+    <div id="recruiterSection" style="display: none;">
+      <div class="card" style="max-width: 700px; margin: 0 auto;">
+        <div class="card-title">Publish New Position (Recruiter)</div>
+        <div id="postJobBanner" class="banner"></div>
+
+        <form id="postJobForm">
+          <div class="form-group">
+            <label class="form-label" for="jobTitleInput">Job Title</label>
+            <input type="text" id="jobTitleInput" class="form-control" placeholder="e.g. Cloud Security Architect" required>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="companyInput">Company Name</label>
+            <input type="text" id="companyInput" class="form-control" placeholder="e.g. CloudScale Systems" required>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="skillsInput">Required Skills (comma-separated)</label>
+            <input type="text" id="skillsInput" class="form-control" placeholder="e.g. AWS, Python, DynamoDB, Bedrock" required>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="descInput">Position Description</label>
+            <textarea id="descInput" class="form-control" rows="3" placeholder="Describe role responsibilities..."></textarea>
+          </div>
+
+          <button type="submit" class="btn-primary">
+            Publish Job to DynamoDB
+          </button>
+        </form>
+      </div>
+    </div>
+  </main>
+
+  <!-- Footer -->
+  <footer>
+    AI Job Portal • Serverless Cloud Project • Powered by AWS Lambda, DynamoDB, S3, Cognito & Bedrock
+  </footer>
+
+  <script src="config.js"></script>
+  <script src="auth.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

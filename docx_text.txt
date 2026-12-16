@@ -1,0 +1,87 @@
+AWS Project – Build Steps
+Project:
+ Cloud-Based Student Management System
+Phase 1 – Application
+Create project folder.
+Build frontend pages:
+Login
+Dashboard
+Students
+Attendance
+Marks
+Profile
+Create backend API structure.
+Create sample student/attendance/marks data.
+Test the application locally.
+Phase 2 – AWS Setup
+Create IAM roles with required permissions.
+Create S3 bucket.
+Upload frontend files to S3.
+Create CloudFront distribution for the S3 frontend.
+Test the CloudFront URL.
+Phase 3 – Backend
+Create Lambda functions.
+Write backend logic in Lambda.
+Test each Lambda function individually.
+Create API Gateway HTTP API.
+Create API routes.
+Connect API Gateway routes to Lambda.
+Test APIs using browser/Postman.
+Connect the frontend to API Gateway.
+Phase 4 – Security
+Create AWS WAF Web ACL.
+Add appropriate managed/rate-based rules.
+Associate WAF with CloudFront.
+Test the protected website.
+Phase 5 – Database / Data
+Choose the application data storage appropriate to the cost constraints.
+Store student, attendance and marks data.
+Test 
+Create / Read / Update / Delete
+ operations.
+Store reporting/analytics datasets in S3.
+Phase 6 – Monitoring
+Open CloudWatch.
+Check Lambda/API Gateway logs and metrics.
+Create relevant CloudWatch alarms.
+Create SNS topic.
+Add email subscription.
+Connect CloudWatch alarm → SNS.
+Test the notification.
+Phase 7 – Analytics
+Prepare student performance dataset.
+Load the dataset into the selected analytics solution.
+Run queries/calculations:
+Total students
+Average marks
+Course-wise performance
+Attendance percentage
+Top performers
+Redshift can be added here as an optional advanced component; don't leave a billable Redshift resource running unnecessarily.
+Phase 8 – Infrastructure Automation
+Create CloudFormation template.
+Define the project infrastructure in the template.
+Create a CloudFormation stack.
+Verify the resources created by the stack.
+Phase 9 – Final Testing
+Open the CloudFront application URL.
+Test login.
+Test student CRUD.
+Test attendance.
+Test marks.
+Test API responses.
+Test WAF.
+Test CloudWatch monitoring.
+Trigger/test SNS notification.
+Verify analytics results.
+Phase 10 – Resume / Portfolio
+Create GitHub repository.
+Upload source code.
+Add 
+README.md
+.
+Add AWS architecture diagram.
+Add screenshots of important AWS configurations.
+Document the complete architecture and API endpoints.
+Add the project to your resume.
+Delete/clean up billable AWS resources after testing.
